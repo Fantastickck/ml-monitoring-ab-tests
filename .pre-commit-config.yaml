@@ -1,0 +1,19 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff (PEP 8, imports, bugs, security)
+        entry: uv run --frozen ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: Ruff formatter
+        entry: uv run --frozen ruff format
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy strict
+        entry: uv run --frozen mypy src
+        language: system
+        pass_filenames: false
+        types: [python]

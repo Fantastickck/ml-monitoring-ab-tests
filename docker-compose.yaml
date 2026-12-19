@@ -1,0 +1,87 @@
+name: ml-retraining
+
+x-app: &app
+  image: ml-retraining:local
+  build: .
+  init: true
+  env_file: .env
+  environment:
+    ML_TRACKING_URI: http://mlflow:5000
+    ML_ROUTER_URL: http://router:8000
+    ML_WORK_DIR: /app/work
+  volumes:
+    - work:/app/work
+
+services:
+  mlflow:
+    <<: *app
+    command:
+      - mlflow
+      - server
+      - --host
+      - 0.0.0.0
+      - --port
+      - "5000"
+      - --backend-store-uri
+      - sqlite:////app/mlflow/mlflow.db
+      - --serve-artifacts
+      - --artifacts-destination
+      - /app/mlflow/artifacts
+    ports: ["127.0.0.1:5000:5000"]
+    volumes:
+      - mlflow:/app/mlflow
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"]
+      interval: 10s
+      retries: 12
+      start_period: 30s
+  router:
+    <<: *app
+    command:
+      - gunicorn
+      - --bind
+      - "0.0.0.0:8000"
+      - --workers
+      - "1"
+      - --timeout
+      - "120"
+      - --access-logfile
+      - "-"
+      - "retraining.app:create_app()"
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      retries: 10
+  airflow:
+    <<: *app
+    environment:
+      ML_TRACKING_URI: http://mlflow:5000
+      ML_ROUTER_URL: http://router:8000
+      ML_WORK_DIR: /app/work
+      AIRFLOW__CORE__DAGS_FOLDER: /app/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "False"
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_ADMIN_PASSWORD:?Copy .env.example to .env}
+    command: >-
+      sh -c 'airflow db migrate &&
+      (airflow users create --username admin --password "$$AIRFLOW_ADMIN_PASSWORD"
+      --firstname Local --lastname Admin --role Admin --email admin@example.invalid
+      || airflow users reset-password --username admin --password "$$AIRFLOW_ADMIN_PASSWORD") &&
+      airflow standalone'
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      router:
+        condition: service_healthy
+    volumes:
+      - work:/app/work
+      - airflow:/app/airflow
+
+volumes:
+  work:
+  mlflow:
+  airflow:
